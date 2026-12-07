@@ -522,6 +522,12 @@ Synthetic or appropriately de-identified information should be used during resea
 
 Do not enter identifiable patient information into public demonstration deployments.
 
+### Clearing a session and keeping an audit report
+
+On the Home page, **Clear inputs** removes both records, the analysis, the mutation results and the saved reviewer note from the current Streamlit session. To keep an audit report, download it before clearing the inputs. Downloaded copies stay on the user’s device. The application does not set a retention period for hosting logs or backups, and clearing a session does not verify deletion from those systems.
+
+The current demonstration app exports PDF and JSON. The [version used for the master’s project](https://github.com/Briella009/ClinDrift/blob/e71310a1f74f234ae15a0d52e357f2ddd5e6c364/app.py) exports JSON and also clears recorded review decisions when the user selects **Clear inputs**.
+
 ---
 
 ## Design Principles
