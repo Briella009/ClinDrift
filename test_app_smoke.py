@@ -255,3 +255,44 @@ def test_no_horizontal_dataframe_on_any_page_with_results():
     for page in ("Integrity Check", "Evidence", "Audit Report"):
         navigate(app, page)
         assert len(app.dataframe) == 0
+
+
+def test_medication_timing_decisions_visible_and_exportable():
+    from pypdf import PdfReader
+    from io import BytesIO
+    from src.pdf_report import generate_audit_pdf
+
+    app = make_app()
+    source = ("On admission: metformin 500 mg daily. "
+              "At discharge: metformin increased to 1000 mg daily.")
+    for transformed, expected, confirmed, unresolved in [
+        ("Discharge medication: metformin 1000 mg daily.", "Explained by context", 0, 0),
+        ("Discharge medication: metformin 500 mg daily.", "Conflict supported by text", 1, 0),
+        ("Metformin 500 mg daily.", "Insufficient evidence", 0, 1),
+    ]:
+        navigate(app, "Home")
+        app.text_area[0].set_value(source).run()
+        app.text_area[1].set_value(transformed).run()
+        run_check(app)
+        assert next(m.value for m in app.metric if m.label == "Confirmed findings") == str(confirmed)
+        assert any(f"Unresolved dose reviews: {unresolved}" in c.value for c in app.caption)
+        navigate(app, "Evidence")
+        assert any(expected in exp.label for exp in app.expander)
+        assert any("Source time:" in m.value for m in app.markdown)
+        if unresolved:
+            assert any("unknown (timing not established)" in m.value for m in app.markdown)
+        navigate(app, "Audit Report")
+        # Preview and both downloads use the same build_report dictionary.
+        report = app.json[0].value
+        import json
+        if isinstance(report, str):
+            report = json.loads(report)
+        assert report["confirmed_discrepancies"] == confirmed
+        assert report["unresolved_reviews"] == unresolved
+        assert report["explained_by_context"] == int(expected == "Explained by context")
+        assert (report["review_status"] == "Human review required") == bool(confirmed or unresolved)
+        assert report["findings"][0]["decision"] == expected
+        pdf = generate_audit_pdf(report)
+        text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf)).pages)
+        assert expected in text
+        assert "Source time" in text and "Transformed time" in text

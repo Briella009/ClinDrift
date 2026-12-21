@@ -2,10 +2,10 @@ import json
 
 import streamlit as st
 
-from src.drift_engine import compare_facts
+from src.drift_engine import compare_facts, INSUFFICIENT, EXPLAINED
 from src.extractor import extract_facts
 from src.mutations import apply_all_mutations
-from src.scoring import integrity_score, review_status
+from src.scoring import integrity_score, review_status, decision_counts
 from src.pdf_report import generate_audit_pdf
 
 
@@ -224,6 +224,8 @@ def risk_level(findings, score):
         return "High"
     if any(f.severity == "High" for f in findings) or score < 85:
         return "Medium"
+    if any(f.decision == INSUFFICIENT for f in findings):
+        return "Unresolved"
     return "Low"
 
 
@@ -242,6 +244,7 @@ def build_report():
         "source_fact_count": analysis["source_fact_count"],
         "transformed_fact_count": analysis["transformed_fact_count"],
         "findings": [f.to_dict() for f in analysis["findings"]],
+        **decision_counts(analysis["findings"]),
         "controlled_mutations": st.session_state.get("mutation_results", []),
         "review_note": st.session_state.get("review_note_record", ""),
         "disclaimer": (
@@ -451,21 +454,32 @@ elif page == "Integrity Check":
         )
         findings = analysis["findings"]
         score = analysis["score"]
-        critical = sum(1 for f in findings if f.severity == "Critical")
+        critical = sum(1 for f in findings if f.is_confirmed and f.severity == "Critical")
+        counts = decision_counts(findings)
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Integrity score", f"{score}/100")
-        m2.metric("Findings", len(findings))
+        m2.metric("Confirmed findings", counts["confirmed_discrepancies"])
         m3.metric("Critical findings", critical)
         m4.metric("Risk level", risk_level(findings, score))
 
+        st.caption(
+            f'Unresolved dose reviews: {counts["unresolved_reviews"]} | '
+            f'Explained by context: {counts["explained_by_context"]}'
+        )
+        if counts["unresolved_reviews"]:
+            st.caption("Unresolved dose reviews do not reduce the integrity score. "
+                       "A score of 100 does not clear required human review.")
         if findings:
-            st.error(analysis["status"])
-            st.subheader("Detected changes")
+            if counts["confirmed_discrepancies"] or counts["unresolved_reviews"]:
+                st.warning(analysis["status"])
+            else:
+                st.success(analysis["status"])
+            st.subheader("Integrity decisions")
             for index, finding in enumerate(findings, 1):
                 with st.container(border=True):
                     st.markdown(f"**{index}. {finding.drift_type}**")
-                    st.caption(f"Severity: {finding.severity}")
+                    st.caption(f"{finding.decision} | Severity: {finding.severity}")
                     st.write("**Source value**")
                     st.write(finding.source_value)
                     st.write("**Transformed value**")
@@ -475,7 +489,11 @@ elif page == "Integrity Check":
                         st.write(finding.source_evidence)
                         st.write("**Transformed evidence**")
                         st.write(finding.transformed_evidence)
-                        st.write("**Why it was flagged**")
+                        if finding.medication:
+                            st.write(f"Medication: {finding.medication}")
+                            st.write(f"Source time: {finding.source_time or 'unknown'}")
+                            st.write(f"Transformed time: {finding.transformed_time or 'unknown'}")
+                        st.write("**Rule reason**")
                         st.write(finding.rationale)
         else:
             st.success(analysis["status"])
@@ -487,7 +505,7 @@ elif page == "Integrity Check":
         ]
         if applied:
             expected = [m["mutation_type"] for m in applied]
-            detected = [f.drift_type for f in findings]
+            detected = [f.drift_type for f in findings if f.is_confirmed]
             st.subheader("Controlled self-test")
             for mutation_type in expected:
                 with st.container(border=True):
@@ -516,15 +534,20 @@ elif page == "Evidence":
             )
         else:
             st.write(
-                "Each finding is tied back to the exact source and transformed "
+                "Each decision is tied back to the source and transformed "
                 "evidence used by the detector."
             )
 
             for index, finding in enumerate(findings, 1):
                 with st.expander(
-                    f"{index}. {finding.drift_type} - {finding.severity}",
+                    f"{index}. {finding.decision} - {finding.drift_type}",
                     expanded=True,
                 ):
+                    st.write(f"Severity: {finding.severity}")
+                    if finding.medication:
+                        st.write(f"Medication: {finding.medication}")
+                        st.write(f"Source time: {finding.source_time or 'unknown'}")
+                        st.write(f"Transformed time: {finding.transformed_time or 'unknown'}")
                     st.write("**Source value**")
                     st.write(finding.source_value)
                     st.write("**Source evidence**")
@@ -533,9 +556,12 @@ elif page == "Evidence":
                     st.write("**Transformed value**")
                     st.write(finding.transformed_value)
                     st.write("**Transformed evidence**")
-                    st.warning(finding.transformed_evidence)
+                    if finding.decision == EXPLAINED:
+                        st.info(finding.transformed_evidence)
+                    else:
+                        st.warning(finding.transformed_evidence)
 
-                    st.write("**Why it was flagged**")
+                    st.write("**Rule reason**")
                     st.write(finding.rationale)
 
         st.subheader("Human review note")
