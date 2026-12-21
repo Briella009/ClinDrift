@@ -5,7 +5,7 @@ from scipy.stats import binomtest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.extractor import ClinicalFact, extract_facts, MEDICATION_HINTS, ALLERGY_PATTERNS, NEGATION_PATTERNS
-from src.drift_engine import compare_facts
+from src.drift_engine import compare_facts, INSUFFICIENT
 
 BASE_DOSAGE_RE = re.compile(r"\b\d+(?:\.\d+)?\s?(?:mg|mcg|g|ml|units?)\b", re.I)
 BASE_BP_RE = re.compile(r"\b(?:[89]\d|1\d\d|2[0-4]\d)\s*/\s*(?:[4-9]\d|1\d\d)\b")
@@ -167,9 +167,12 @@ def build_cases():
 def evaluate(cases, extractor):
     rows = []
     tp = tn = fp = fn = 0
+    unresolved_reviews = 0
     for c in cases:
         fs = compare_facts(extractor(c["source"]), extractor(c["transformed"]))
-        pred = bool(fs)
+        pred = any(f.is_confirmed for f in fs)
+        unresolved_review = any(f.decision == INSUFFICIENT for f in fs)
+        unresolved_reviews += int(unresolved_review)
         pos = c["positive"]
         if pos and pred:
             tp += 1
@@ -183,13 +186,13 @@ def evaluate(cases, extractor):
         else:
             tn += 1
             cls = "TN"
-        rows.append({**c, "prediction": pred, "classification": cls, "findings": [f.to_dict() for f in fs]})
+        rows.append({**c, "prediction": pred, "unresolved_review": unresolved_review, "classification": cls, "findings": [f.to_dict() for f in fs]})
     precision = tp/(tp+fp) if tp+fp else 0
     recall = tp/(tp+fn) if tp+fn else 0
     specificity = tn/(tn+fp) if tn+fp else 0
     accuracy = (tp+tn)/len(cases)
     f1 = 2*precision*recall/(precision+recall) if precision+recall else 0
-    return rows, {"TP": tp, "TN": tn, "FP": fp, "FN": fn, "precision": precision, "recall": recall, "f1": f1, "specificity": specificity, "accuracy": accuracy}
+    return rows, {"TP": tp, "TN": tn, "FP": fp, "FN": fn, "precision": precision, "recall": recall, "f1": f1, "specificity": specificity, "accuracy": accuracy, "unresolved_review_cases": unresolved_reviews}
 
 
 def main():

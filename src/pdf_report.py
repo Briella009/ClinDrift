@@ -8,6 +8,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 import reportlab
+from .drift_engine import EXPLAINED, INSUFFICIENT
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -141,13 +142,23 @@ def generate_audit_pdf(report):
         para("Assessment summary", "heading"),
     ]
 
+    findings = report.get("findings") or []
+    confirmed = report.get("confirmed_discrepancies", sum(
+        f.get("decision") not in {EXPLAINED, INSUFFICIENT} for f in findings))
+    unresolved = report.get("unresolved_reviews", sum(
+        f.get("decision") == INSUFFICIENT for f in findings))
+    explained = report.get("explained_by_context", sum(
+        f.get("decision") == EXPLAINED for f in findings))
+
     summary = [
         ("Integrity score", f'{report.get("integrity_score", "Not recorded")}/100'),
         ("Risk level", report.get("risk_level")),
         ("Human review status", report.get("review_status")),
         ("Source facts extracted", report.get("source_fact_count")),
         ("Transformed facts extracted", report.get("transformed_fact_count")),
-        ("Findings", len(report.get("findings") or [])),
+        ("Confirmed discrepancies", confirmed),
+        ("Unresolved dose reviews", unresolved),
+        ("Explained by context", explained),
         ("Report version", report.get("version")),
         ("Project status", report.get("status")),
     ]
@@ -164,20 +175,27 @@ def generate_audit_pdf(report):
         ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
     ]))
     story.append(table)
+    if unresolved:
+        story.append(para("Unresolved dose reviews do not reduce the integrity score. "
+                          "A score of 100 does not clear required human review.", "small"))
 
-    findings = report.get("findings") or []
-    story.append(para(f"Findings ({len(findings)})", "heading"))
+    story.append(para(f"Integrity decisions ({len(findings)})", "heading"))
     if not findings:
         story.append(para("No drift was detected by the current rule set for this analysis."))
     for index, finding in enumerate(findings, 1):
         story.append(CondPageBreak(100))
         story.append(para(f'{index}. {finding.get("drift_type") or "Finding"}', "heading"))
+        story.append(field("Decision", finding.get("decision", "Confirmed discrepancy")))
         story.append(field("Severity", finding.get("severity")))
+        if finding.get("medication"):
+            story.append(field("Medication", finding.get("medication")))
+            story.append(field("Source time", finding.get("source_time") or "unknown"))
+            story.append(field("Transformed time", finding.get("transformed_time") or "unknown"))
         story.append(field("Source value", finding.get("source_value")))
         story.append(field("Transformed value", finding.get("transformed_value")))
         story.append(field("Source evidence", finding.get("source_evidence")))
         story.append(field("Transformed evidence", finding.get("transformed_evidence")))
-        story.append(field("Reason flagged", finding.get("rationale")))
+        story.append(field("Rule reason", finding.get("rationale")))
         story.append(Spacer(1, 3))
         story.append(HRFlowable(width="100%", thickness=0.5, color=LINE))
 
